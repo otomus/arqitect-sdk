@@ -44,7 +44,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.version_check.outputs.changed == 'true'
-        run: npm install --prefer-offline --no-audit --no-fund
+        run: npm install
 
       - name: Run full check
         if: steps.version_check.outputs.changed == 'true'
