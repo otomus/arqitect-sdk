@@ -1,0 +1,395 @@
+/**
+ * SentientClient — main entry point for the SDK.
+ *
+ * Phase 1: translates between typed SDK interface and current bridge.js protocol.
+ * Phase 2: will switch to formal SentientMessage/SentientEnvelope over the Brain Gateway.
+ */
+
+import type { Transport } from "./transport/base.js";
+import { WebSocketTransport } from "./transport/websocket.js";
+import type {
+  SentientClientOptions,
+  SentientEventMap,
+  ChannelName,
+  MessageContent,
+  SentientEnvelope,
+  NerveDetails,
+  EnvelopeMedia,
+  EnvelopeRich,
+  Tone,
+} from "./types.js";
+import { Channel } from "./types.js";
+
+// Union of all subscribable event keys
+type EventKey = ChannelName | "connected" | "disconnected" | "reconnecting" | "error";
+
+type EventHandler<K extends EventKey> = K extends keyof SentientEventMap
+  ? (data: SentientEventMap[K]) => void
+  : never;
+
+type AnyHandler = (channel: string, data: unknown) => void;
+
+/**
+ * Send input — either a plain string or structured content.
+ */
+export type SendInput = string | MessageContent;
+
+export class SentientClient {
+  private transport: Transport;
+  private listeners = new Map<string, Set<(data: unknown) => void>>();
+  private anyListeners = new Set<AnyHandler>();
+  private reconnectAttempt = 0;
+  private pendingRequests = new Map<
+    string,
+    { resolve: (data: unknown) => void; timeout: ReturnType<typeof setTimeout> }
+  >();
+
+  readonly clientId: string;
+  readonly sessionId: string;
+
+  constructor(private readonly options: SentientClientOptions) {
+    this.clientId = options.clientId;
+    this.sessionId = options.sessionId ?? generateId();
+
+    this.transport = new WebSocketTransport({
+      url: options.url,
+      autoReconnect: options.autoReconnect ?? true,
+      reconnectInterval: options.reconnectInterval ?? 2000,
+    });
+
+    this.setupTransport();
+  }
+
+  // --- Connection ---
+
+  connect(): void {
+    this.transport.connect();
+  }
+
+  disconnect(): void {
+    this.transport.disconnect();
+  }
+
+  get isConnected(): boolean {
+    return this.transport.isConnected;
+  }
+
+  // --- Send Messages ---
+
+  /**
+   * Send a message to the brain.
+   * Accepts a plain string or structured content with media/location.
+   */
+  send(input: SendInput): void {
+    const content = typeof input === "string" ? { text: input } : input;
+
+    // Phase 1: translate to current bridge.js protocol
+    if (content.media && content.media.length > 0) {
+      const first = content.media[0]!;
+      if (first.type === "audio") {
+        // Voice message → STT
+        this.sendRaw({
+          type: "voice",
+          audio_b64: first.data,
+          mime: first.mime || "audio/webm",
+        });
+        return;
+      }
+      if (first.type === "image") {
+        // Image → sight analysis
+        this.sendRaw({
+          type: "image",
+          image_b64: first.data,
+          prompt: content.text || "Describe this image in detail.",
+        });
+        return;
+      }
+    }
+
+    if (content.text) {
+      const payload: Record<string, unknown> = {
+        type: "task",
+        task: content.text,
+        source: this.clientId,
+        user_id: this.options.userId || "",
+      };
+      if (content.location) {
+        payload["location"] = content.location;
+      }
+      this.sendRaw(payload);
+    }
+  }
+
+  // --- Admin Operations ---
+
+  /**
+   * Request a sight peek (screenshot or camera capture).
+   */
+  requestSightPeek(source: "screenshot" | "camera" = "screenshot"): void {
+    this.sendRaw({ type: "peek", source });
+  }
+
+  /**
+   * Update a sense configuration value.
+   */
+  setSenseConfig(sense: string, key: string, value: string): void {
+    this.sendRaw({ type: "sense_config", sense, key, value });
+  }
+
+  /**
+   * Request nerve details. Resolves when the brain responds on nerve:details channel.
+   */
+  getNerveDetails(name: string): Promise<NerveDetails> {
+    return new Promise((resolve, reject) => {
+      const requestId = `nerve_details:${name}`;
+      const timeout = setTimeout(() => {
+        this.pendingRequests.delete(requestId);
+        reject(new Error(`Nerve details request timed out for: ${name}`));
+      }, 10000);
+
+      this.pendingRequests.set(requestId, {
+        resolve: resolve as (data: unknown) => void,
+        timeout,
+      });
+      this.sendRaw({ type: "nerve_details", name });
+    });
+  }
+
+  /**
+   * Activate the kill switch — shuts down the brain.
+   */
+  kill(reason = "Manual shutdown"): void {
+    this.sendRaw({ type: "kill", reason });
+  }
+
+  // --- Event Subscription ---
+
+  /**
+   * Subscribe to events on a specific channel.
+   */
+  on<K extends EventKey>(channel: K, handler: EventHandler<K>): () => void {
+    const key = channel as string;
+    if (!this.listeners.has(key)) {
+      this.listeners.set(key, new Set());
+    }
+    const wrappedHandler = handler as (data: unknown) => void;
+    this.listeners.get(key)!.add(wrappedHandler);
+
+    // Return unsubscribe function
+    return () => {
+      this.listeners.get(key)?.delete(wrappedHandler);
+    };
+  }
+
+  /**
+   * Subscribe to all events across all channels.
+   */
+  onAny(handler: AnyHandler): () => void {
+    this.anyListeners.add(handler);
+    return () => {
+      this.anyListeners.delete(handler);
+    };
+  }
+
+  /**
+   * Remove all listeners for a channel, or all listeners entirely.
+   */
+  off(channel?: string): void {
+    if (channel) {
+      this.listeners.delete(channel);
+    } else {
+      this.listeners.clear();
+      this.anyListeners.clear();
+    }
+  }
+
+  // --- Internals ---
+
+  private setupTransport(): void {
+    this.transport.onOpen(() => {
+      this.reconnectAttempt = 0;
+      this.emit("connected", undefined);
+    });
+
+    this.transport.onClose(() => {
+      this.emit("disconnected", undefined);
+      this.reconnectAttempt++;
+      this.emit("reconnecting", this.reconnectAttempt);
+    });
+
+    this.transport.onError((err) => {
+      this.emit("error", err);
+    });
+
+    this.transport.onMessage((raw) => {
+      try {
+        const msg = JSON.parse(raw) as { channel: string; data: unknown };
+        this.handleBridgeMessage(msg.channel, msg.data);
+      } catch {
+        // Malformed message — ignore
+      }
+    });
+  }
+
+  /**
+   * Handle a message from bridge.js.
+   * Translates raw bridge format to typed SDK events.
+   */
+  private handleBridgeMessage(channel: string, data: unknown): void {
+    // Resolve pending request/response pairs
+    if (channel === Channel.NERVE_DETAILS && data && typeof data === "object") {
+      const details = data as NerveDetails;
+      const requestId = `nerve_details:${details.name}`;
+      const pending = this.pendingRequests.get(requestId);
+      if (pending) {
+        clearTimeout(pending.timeout);
+        this.pendingRequests.delete(requestId);
+        pending.resolve(details);
+      }
+    }
+
+    // Normalize brain:response into SentientEnvelope
+    if (channel === Channel.BRAIN_RESPONSE && data && typeof data === "object") {
+      const raw = data as Record<string, unknown>;
+      const envelope = bridgeResponseToEnvelope(raw);
+      this.emit(channel, envelope);
+      this.emitAny(channel, envelope);
+      return;
+    }
+
+    this.emit(channel, data);
+    this.emitAny(channel, data);
+  }
+
+  private emit(channel: string, data: unknown): void {
+    const handlers = this.listeners.get(channel);
+    if (handlers) {
+      for (const handler of handlers) {
+        try {
+          handler(data);
+        } catch {
+          // Don't let a listener error break the event loop
+        }
+      }
+    }
+  }
+
+  private emitAny(channel: string, data: unknown): void {
+    for (const handler of this.anyListeners) {
+      try {
+        handler(channel, data);
+      } catch {
+        // Don't let a listener error break the event loop
+      }
+    }
+  }
+
+  private sendRaw(data: Record<string, unknown>): void {
+    this.transport.send(JSON.stringify(data));
+  }
+}
+
+// --- Bridge Protocol Adapters ---
+// These translate between the current bridge.js format and typed SDK types.
+// They'll be removed when the Brain Gateway implements the formal SMP protocol.
+
+function bridgeResponseToEnvelope(raw: Record<string, unknown>): SentientEnvelope {
+  const rawMedia = raw["media"] as Record<string, unknown> | undefined;
+  let media: EnvelopeMedia | undefined;
+
+  if (rawMedia) {
+    media = {};
+    if (rawMedia["gif_url"]) media.gifUrl = rawMedia["gif_url"] as string;
+    if (rawMedia["audio_b64"])
+      media.audio = {
+        data: rawMedia["audio_b64"] as string,
+        mime: (rawMedia["audio_mime"] as string) || "audio/aiff",
+      };
+    if (rawMedia["image_b64"])
+      media.image = {
+        data: rawMedia["image_b64"] as string,
+        mime: (rawMedia["image_mime"] as string) || "image/png",
+      };
+    if (rawMedia["image_path"])
+      media.image = {
+        data: (rawMedia["image_b64"] as string) || "",
+        mime: (rawMedia["image_mime"] as string) || "image/png",
+        path: rawMedia["image_path"] as string,
+      };
+    if (rawMedia["sticker_b64"]) media.sticker = { data: rawMedia["sticker_b64"] as string };
+    if (rawMedia["document_b64"])
+      media.document = {
+        data: rawMedia["document_b64"] as string,
+        mime: (rawMedia["document_mime"] as string) || "application/octet-stream",
+        name: rawMedia["document_name"] as string | undefined,
+      };
+  }
+
+  const rawLocation = raw["location"] as Record<string, unknown> | undefined;
+  const rawCard = raw["card"] as Record<string, unknown> | undefined;
+  const rawPoll = raw["poll"] as Record<string, unknown> | undefined;
+  const rawActions = raw["actions"] as Array<Record<string, unknown>> | undefined;
+  const rawReactions = raw["reactions"] as string[] | undefined;
+
+  let rich: EnvelopeRich | undefined;
+  if (rawLocation || rawCard || rawPoll || rawActions || rawReactions) {
+    rich = {};
+    if (rawLocation) {
+      rich.location = {
+        latitude: rawLocation["latitude"] as number,
+        longitude: rawLocation["longitude"] as number,
+        name: rawLocation["name"] as string | undefined,
+      };
+    }
+    if (rawCard) {
+      rich.card = {
+        title: (rawCard["title"] as string) || "",
+        body: (rawCard["body"] as string) || "",
+        footer: rawCard["footer"] as string | undefined,
+      };
+    }
+    if (rawPoll) {
+      rich.poll = {
+        name: (rawPoll["name"] as string) || "",
+        options: (rawPoll["options"] as string[]) || [],
+        selectableCount: rawPoll["selectable_count"] as number | undefined,
+      };
+    }
+    if (rawActions) {
+      rich.actions = rawActions.map((a) => ({
+        label: (a["label"] as string) || "",
+        value: (a["value"] as string) || "",
+      }));
+    }
+    if (rawReactions) {
+      rich.reactions = rawReactions;
+    }
+    if (raw["react_to"]) {
+      rich.reactTo = raw["react_to"] as string;
+    }
+  }
+
+  return {
+    content: {
+      text: (raw["message"] as string) || "",
+      markdown: (raw["markdown"] as boolean) ?? false,
+      tone: ((raw["tone"] as string) || "neutral") as Tone,
+    },
+    media: media && Object.keys(media).length > 0 ? media : undefined,
+    rich: rich && Object.keys(rich).length > 0 ? rich : undefined,
+    routing: {
+      clientId: (raw["source"] as string) || "",
+      sessionId: (raw["chat_id"] as string) || "",
+    },
+  };
+}
+
+// --- Utilities ---
+
+function generateId(): string {
+  if (typeof crypto !== "undefined" && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  // Fallback for environments without crypto.randomUUID
+  return Date.now().toString(36) + "-" + Math.random().toString(36).substring(2, 10);
+}
