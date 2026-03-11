@@ -13,6 +13,7 @@ jobs:
   analyze:
     name: CodeQL Analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     permissions:
       security-events: write
@@ -34,7 +35,7 @@ jobs:
 
       - name: Build
         run: |
-          npm ci
+          npm install
           npm run build
 
       - name: Perform CodeQL Analysis

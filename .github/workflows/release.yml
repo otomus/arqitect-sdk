@@ -8,6 +8,7 @@ jobs:
   release:
     name: Publish to npm
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     # Only run if the version in package.json changed
     steps:
@@ -41,7 +42,7 @@ jobs:
 
       - name: Install dependencies
         if: steps.version_check.outputs.changed == 'true'
-        run: npm ci
+        run: npm install
 
       - name: Run full check
         if: steps.version_check.outputs.changed == 'true'
