@@ -185,7 +185,7 @@ export interface NerveStatus {
   name: string;
   score: number;
   qualified: boolean | null;
-  status: "pass" | "fail" | "unknown";
+  status: "pass" | "fail" | "testing" | "unknown";
   tools: string[];
   iteration: number;
   max_iterations: number;
@@ -219,15 +219,46 @@ export interface SystemStats {
   uptime: number;
 }
 
-export interface SenseCalibration {
+export interface SenseCapability {
   available: boolean;
   error?: string;
+}
+
+export interface SenseActionNeeded {
+  sense: string;
+  key: string;
+  prompt: string;
+  options: string[];
+  options_detailed?: Array<{ value: string; label: string }>;
+}
+
+export interface SenseCalibration {
+  status?: string;
+  available: boolean;
+  error?: string;
+  capabilities?: Record<string, SenseCapability>;
+  user_action_needed?: SenseActionNeeded[];
   [key: string]: unknown;
+}
+
+export interface MemoryEpisode {
+  task: string;
+  nerve: string;
+  success: boolean;
+  timestamp?: string;
+}
+
+export interface MemoryFact {
+  key: string;
+  value: string;
+  source?: string;
 }
 
 export interface MemoryState {
   session: Record<string, string>;
   conversation: Array<{ role: string; content: string }>;
+  episodes?: MemoryEpisode[];
+  facts?: MemoryFact[];
 }
 
 // --- Client Options ---
@@ -262,9 +293,22 @@ export interface SentientEventMap {
   [Channel.SENSE_CALIBRATION]: Record<string, SenseCalibration>;
   [Channel.SENSE_STATUS]: Record<string, SenseCalibration>;
   [Channel.SENSE_SAVED_CONFIG]: Record<string, string>;
-  [Channel.SENSE_SIGHT_FRAME]: { image_b64: string };
+  [Channel.BRAIN_CHECKLIST]: { items: Array<{ task: string; done: boolean }> };
+  [Channel.SENSE_CONFIG]: { sense: string; key: string; value: string };
+  [Channel.SENSE_SIGHT_FRAME]: {
+    image?: string;
+    image_b64?: string;
+    source?: string;
+    error?: string;
+  };
   [Channel.SENSE_STT_RESULT]: { text: string };
-  [Channel.MCP_TOOL_CALL]: { tool: string; args: unknown };
+  [Channel.MCP_TOOL_CALL]: {
+    tool: string;
+    args: unknown;
+    result_preview?: string;
+    elapsed?: number;
+    error?: string;
+  };
   connected: undefined;
   disconnected: undefined;
   reconnecting: number;

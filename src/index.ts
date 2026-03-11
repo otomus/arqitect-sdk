@@ -34,7 +34,11 @@ export type {
   NerveDetails,
   SystemStats,
   SenseCalibration,
+  SenseCapability,
+  SenseActionNeeded,
   MemoryState,
+  MemoryEpisode,
+  MemoryFact,
 
   // Stream & channels
   ChannelName,
