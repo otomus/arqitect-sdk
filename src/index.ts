@@ -48,6 +48,9 @@ export type {
   SentientClientOptions,
 } from "./types.js";
 
+// Sanitization
+export { sanitizeText, sanitizeId, sanitizeEnvelope } from "./sanitize.js";
+
 // Transport (for advanced use — custom transports)
 export type { Transport } from "./transport/base.js";
 export { WebSocketTransport } from "./transport/websocket.js";

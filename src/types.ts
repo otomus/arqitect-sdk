@@ -2,6 +2,12 @@
 
 // --- Channels ---
 
+/**
+ * Channel constants for the Sentient Message Protocol.
+ *
+ * Each channel represents a distinct event stream between brain, nerves,
+ * senses, and system components.
+ */
 export const Channel = {
   BRAIN_THOUGHT: "brain:thought",
   BRAIN_ACTION: "brain:action",
@@ -29,10 +35,12 @@ export const Channel = {
   MCP_TOOL_CALL: "mcp:tool_call",
 } as const;
 
+/** Union of all valid channel name strings. */
 export type ChannelName = (typeof Channel)[keyof typeof Channel];
 
 // --- Capabilities ---
 
+/** Client capabilities that determine which content types the client can render. */
 export type Capability =
   | "text"
   | "markdown"
@@ -50,43 +58,62 @@ export type Capability =
 
 // --- Media ---
 
+/** Discriminator for the kind of media content. */
 export type MediaType = "image" | "audio" | "video" | "document" | "sticker";
 
+/** A base64-encoded media attachment. */
 export interface MediaItem {
+  /** Kind of media (image, audio, etc.). */
   type: MediaType;
-  data: string; // base64 encoded
+  /** Base64-encoded binary data. */
+  data: string;
+  /** MIME type (e.g. "image/png", "audio/webm"). */
   mime: string;
+  /** Optional human-readable filename. */
   name?: string;
 }
 
 // --- Location ---
 
+/** Geographic coordinates with optional human-readable metadata. */
 export interface Location {
   latitude: number;
   longitude: number;
+  /** Display name for the location (e.g. "Eiffel Tower"). */
   name?: string;
+  /** Formatted street address. */
   address?: string;
 }
 
 // --- Input: Client → Brain ---
 
+/** Content payload sent from client to brain. */
 export interface MessageContent {
+  /** Text body of the message. */
   text?: string;
+  /** Attached media items (images, audio, documents). */
   media?: MediaItem[];
+  /** Location attachment. */
   location?: Location;
 }
 
+/** Metadata context attached to every outgoing message. */
 export interface MessageContext {
   clientId: string;
   sessionId: string;
   userId?: string;
   userName?: string;
+  /** ID of the message being replied to, if any. */
   replyTo?: string;
+  /** Capabilities the sending client supports. */
   capabilities: Capability[];
 }
 
+/** Complete message from client to brain, including content and context. */
 export interface SentientMessage {
+  /** Unique message identifier. */
   id: string;
+  /** ISO 8601 timestamp. */
   timestamp: string;
   content: MessageContent;
   context: MessageContext;
@@ -94,37 +121,49 @@ export interface SentientMessage {
 
 // --- Output: Brain → Client ---
 
+/** Emotional tone applied to a brain response. */
 export type Tone = "casual" | "enthusiastic" | "professional" | "empathetic" | "neutral" | "formal";
 
+/** A contact card (vCard) attachment. */
 export interface Contact {
   name: string;
   phone?: string;
+  /** Raw vCard string data. */
   vcard?: string;
 }
 
+/** An interactive poll with selectable options. */
 export interface Poll {
   name: string;
   options: string[];
+  /** Maximum number of options a user can select. */
   selectableCount?: number;
 }
 
+/** A rich card with title, body, and optional footer. */
 export interface Card {
   title: string;
   body: string;
   footer?: string;
 }
 
+/** A quick-reply or button action. */
 export interface Action {
+  /** User-visible label. */
   label: string;
+  /** Machine-readable value sent back when the action is selected. */
   value: string;
 }
 
+/** Text content within a brain response envelope. */
 export interface EnvelopeContent {
   text: string;
+  /** Whether the text contains Markdown formatting. */
   markdown: boolean;
   tone: Tone;
 }
 
+/** Media attachments within a brain response envelope. */
 export interface EnvelopeMedia {
   gifUrl?: string;
   audio?: { data: string; mime: string };
@@ -133,6 +172,7 @@ export interface EnvelopeMedia {
   document?: { data: string; mime: string; name?: string };
 }
 
+/** Rich interactive content within a brain response envelope. */
 export interface EnvelopeRich {
   location?: Location;
   contacts?: Contact[];
@@ -140,12 +180,16 @@ export interface EnvelopeRich {
   card?: Card;
   actions?: Action[];
   reactions?: string[];
+  /** Message ID that reactions should be applied to. */
   reactTo?: string;
 }
 
+/** Complete response envelope from brain to client. */
 export interface SentientEnvelope {
   id?: string;
+  /** ID of the message this envelope is replying to. */
   replyTo?: string;
+  /** ISO 8601 timestamp. */
   timestamp?: string;
   content: EnvelopeContent;
   media?: EnvelopeMedia;
@@ -158,17 +202,20 @@ export interface SentientEnvelope {
 
 // --- Stream Events ---
 
+/** Emitted when the brain enters a reasoning stage. */
 export interface ThoughtEvent {
   stage: string;
   task?: string;
   nerve?: string;
 }
 
+/** Emitted when the brain dispatches work to a nerve. */
 export interface ActionEvent {
   nerve: string;
   args?: string;
 }
 
+/** Emitted when the brain produces audio output. */
 export interface AudioEvent {
   audio_b64: string;
   audio_mime: string;
@@ -176,11 +223,13 @@ export interface AudioEvent {
   chat_id?: string;
 }
 
+/** Emitted when a nerve completes execution. */
 export interface NerveResultEvent {
   nerve: string;
   output: string;
 }
 
+/** Current qualification status of a nerve. */
 export interface NerveStatus {
   name: string;
   score: number;
@@ -191,6 +240,7 @@ export interface NerveStatus {
   max_iterations: number;
 }
 
+/** Detailed metadata and stats for a single nerve. */
 export interface NerveDetails {
   name: string;
   description: string;
@@ -211,19 +261,23 @@ export interface NerveDetails {
   error?: string;
 }
 
+/** System resource utilization snapshot. */
 export interface SystemStats {
   cpuLoad: number;
   memoryUsed: number;
   totalMem: number;
   freeMem: number;
+  /** System uptime in seconds. */
   uptime: number;
 }
 
+/** Availability status of a single sense capability. */
 export interface SenseCapability {
   available: boolean;
   error?: string;
 }
 
+/** A sense that requires user action before it can operate. */
 export interface SenseActionNeeded {
   sense: string;
   key: string;
@@ -232,6 +286,7 @@ export interface SenseActionNeeded {
   options_detailed?: Array<{ value: string; label: string }>;
 }
 
+/** Calibration state for a sense, including availability and pending user actions. */
 export interface SenseCalibration {
   status?: string;
   available: boolean;
@@ -241,6 +296,7 @@ export interface SenseCalibration {
   [key: string]: unknown;
 }
 
+/** A single episodic memory entry. */
 export interface MemoryEpisode {
   task: string;
   nerve: string;
@@ -248,12 +304,14 @@ export interface MemoryEpisode {
   timestamp?: string;
 }
 
+/** A key-value fact stored in memory. */
 export interface MemoryFact {
   key: string;
   value: string;
   source?: string;
 }
 
+/** Complete memory state snapshot including session, conversation, and long-term memories. */
 export interface MemoryState {
   session: Record<string, string>;
   conversation: Array<{ role: string; content: string }>;
@@ -263,19 +321,29 @@ export interface MemoryState {
 
 // --- Client Options ---
 
+/** Configuration options for creating a {@link SentientClient}. */
 export interface SentientClientOptions {
+  /** WebSocket URL of the brain backend. */
   url: string;
+  /** Unique identifier for this client instance (e.g. "dashboard", "mobile-app"). */
   clientId: string;
+  /** Content types this client can render. */
   capabilities: Capability[];
+  /** Override the auto-generated session ID. */
   sessionId?: string;
+  /** User identifier for multi-user contexts. */
   userId?: string;
+  /** Display name of the user. */
   userName?: string;
+  /** Whether to reconnect automatically after an unintentional disconnect. Defaults to true. */
   autoReconnect?: boolean;
+  /** Delay in milliseconds between reconnection attempts. Defaults to 2000. */
   reconnectInterval?: number;
 }
 
 // --- Event Map ---
 
+/** Maps each channel name to the event payload type emitted on that channel. */
 export interface SentientEventMap {
   [Channel.BRAIN_THOUGHT]: ThoughtEvent;
   [Channel.BRAIN_ACTION]: ActionEvent;

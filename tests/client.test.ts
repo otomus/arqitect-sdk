@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { SentientClient } from "../src/client.js";
+import {
+  clientOptionsFactory,
+  mediaItemFactory,
+  bridgeMessageFactory,
+  bridgeResponseFactory,
+  thoughtEventFactory,
+  systemStatsFactory,
+} from "./factories.js";
 
 // Mock WebSocket since we're in Node.js test environment
 class MockWebSocket {
@@ -15,7 +23,6 @@ class MockWebSocket {
     this.readyState = MockWebSocket.CLOSED;
   });
 
-  // Simulate connection
   simulateOpen() {
     this.readyState = MockWebSocket.OPEN;
     this.onopen?.();
@@ -31,9 +38,7 @@ class MockWebSocket {
   }
 }
 
-// Install mock before tests
 let mockWs: MockWebSocket;
-const OriginalWebSocket = globalThis.WebSocket;
 
 beforeEach(() => {
   mockWs = new MockWebSocket();
@@ -41,7 +46,6 @@ beforeEach(() => {
   globalThis.WebSocket = class extends MockWebSocket {
     constructor() {
       super();
-      // Copy the instance reference so tests can control it
       Object.assign(mockWs, this);
       Object.setPrototypeOf(mockWs, Object.getPrototypeOf(this));
       return mockWs;
@@ -49,36 +53,33 @@ beforeEach(() => {
   };
 });
 
+function createConnectedClient(
+  overrides: Partial<Parameters<typeof SentientClient>[0]> = {},
+): SentientClient {
+  const client = new SentientClient(clientOptionsFactory.build(overrides));
+  client.connect();
+  mockWs.simulateOpen();
+  return client;
+}
+
 describe("SentientClient", () => {
   it("should create a client with required options", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "test",
-      capabilities: ["text"],
-    });
+    const opts = clientOptionsFactory.build({ clientId: "test" });
+    const client = new SentientClient(opts);
 
     expect(client.clientId).toBe("test");
     expect(client.sessionId).toBeTruthy();
   });
 
   it("should use provided sessionId", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "test",
-      capabilities: ["text"],
-      sessionId: "my-session",
-    });
+    const opts = clientOptionsFactory.build({ sessionId: "my-session" });
+    const client = new SentientClient(opts);
 
     expect(client.sessionId).toBe("my-session");
   });
 
   it("should emit connected event on WebSocket open", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "test",
-      capabilities: ["text"],
-    });
-
+    const client = new SentientClient(clientOptionsFactory.build());
     const handler = vi.fn();
     client.on("connected", handler);
     client.connect();
@@ -88,30 +89,16 @@ describe("SentientClient", () => {
   });
 
   it("should emit disconnected event on WebSocket close", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "test",
-      capabilities: ["text"],
-    });
-
+    const client = createConnectedClient();
     const handler = vi.fn();
     client.on("disconnected", handler);
-    client.connect();
-    mockWs.simulateOpen();
     mockWs.simulateClose();
 
     expect(handler).toHaveBeenCalled();
   });
 
   it("should send text messages as bridge-compatible task", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "dashboard",
-      capabilities: ["text"],
-    });
-
-    client.connect();
-    mockWs.simulateOpen();
+    const client = createConnectedClient({ clientId: "dashboard" });
     client.send("Hello brain");
 
     expect(mockWs.send).toHaveBeenCalledWith(
@@ -125,17 +112,13 @@ describe("SentientClient", () => {
   });
 
   it("should send voice messages as bridge-compatible voice", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "dashboard",
-      capabilities: ["text", "audio"],
+    const voiceMedia = mediaItemFactory.build({
+      type: "audio",
+      data: "base64audio",
+      mime: "audio/webm",
     });
-
-    client.connect();
-    mockWs.simulateOpen();
-    client.send({
-      media: [{ type: "audio", data: "base64audio", mime: "audio/webm" }],
-    });
+    const client = createConnectedClient({ capabilities: ["text", "audio"] });
+    client.send({ media: [voiceMedia] });
 
     expect(mockWs.send).toHaveBeenCalledWith(
       JSON.stringify({
@@ -147,18 +130,13 @@ describe("SentientClient", () => {
   });
 
   it("should send image messages as bridge-compatible image", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "dashboard",
-      capabilities: ["text", "image"],
+    const imageMedia = mediaItemFactory.build({
+      type: "image",
+      data: "base64img",
+      mime: "image/jpeg",
     });
-
-    client.connect();
-    mockWs.simulateOpen();
-    client.send({
-      text: "What is this?",
-      media: [{ type: "image", data: "base64img", mime: "image/jpeg" }],
-    });
+    const client = createConnectedClient({ capabilities: ["text", "image"] });
+    client.send({ text: "What is this?", media: [imageMedia] });
 
     expect(mockWs.send).toHaveBeenCalledWith(
       JSON.stringify({
@@ -170,111 +148,69 @@ describe("SentientClient", () => {
   });
 
   it("should route brain:response events to listeners", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "dashboard",
-      capabilities: ["text"],
-    });
-
+    const client = createConnectedClient();
     const handler = vi.fn();
     client.on("brain:response", handler);
-    client.connect();
-    mockWs.simulateOpen();
 
-    mockWs.simulateMessage({
-      channel: "brain:response",
-      data: {
-        message: "Hello!",
-        markdown: false,
-        tone: "neutral",
-      },
+    const responseData = bridgeResponseFactory.build({
+      message: "Hello!",
+      markdown: false,
+      tone: "neutral",
     });
+    mockWs.simulateMessage(
+      bridgeMessageFactory.build({ channel: "brain:response", data: responseData }),
+    );
 
     expect(handler).toHaveBeenCalledWith(
       expect.objectContaining({
-        content: {
-          text: "Hello!",
-          markdown: false,
-          tone: "neutral",
-        },
+        content: { text: "Hello!", markdown: false, tone: "neutral" },
       }),
     );
   });
 
   it("should route brain:thought events to listeners", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "dashboard",
-      capabilities: ["text"],
-    });
-
+    const client = createConnectedClient();
     const handler = vi.fn();
     client.on("brain:thought", handler);
-    client.connect();
-    mockWs.simulateOpen();
 
-    mockWs.simulateMessage({
-      channel: "brain:thought",
-      data: { stage: "routing", task: "find weather" },
-    });
+    const thought = thoughtEventFactory.build({ stage: "routing", task: "find weather" });
+    mockWs.simulateMessage(
+      bridgeMessageFactory.build({ channel: "brain:thought", data: thought }),
+    );
 
-    expect(handler).toHaveBeenCalledWith({
-      stage: "routing",
-      task: "find weather",
-    });
+    expect(handler).toHaveBeenCalledWith({ stage: "routing", task: "find weather" });
   });
 
   it("should call onAny handler for all events", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "dashboard",
-      capabilities: ["text"],
-    });
-
+    const client = createConnectedClient();
     const handler = vi.fn();
     client.onAny(handler);
-    client.connect();
-    mockWs.simulateOpen();
 
-    mockWs.simulateMessage({
-      channel: "system:stats",
-      data: { cpuLoad: 0.5, memoryUsed: 60 },
-    });
+    const stats = systemStatsFactory.build({ cpuLoad: 0.5, memoryUsed: 60 });
+    mockWs.simulateMessage(
+      bridgeMessageFactory.build({ channel: "system:stats", data: stats }),
+    );
 
-    expect(handler).toHaveBeenCalledWith("system:stats", { cpuLoad: 0.5, memoryUsed: 60 });
+    expect(handler).toHaveBeenCalledWith("system:stats", expect.objectContaining({ cpuLoad: 0.5 }));
   });
 
   it("should return unsubscribe function from on()", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "dashboard",
-      capabilities: ["text"],
-    });
-
+    const client = createConnectedClient();
     const handler = vi.fn();
     const unsub = client.on("brain:thought", handler);
-    client.connect();
-    mockWs.simulateOpen();
 
     unsub();
 
-    mockWs.simulateMessage({
-      channel: "brain:thought",
-      data: { stage: "routing" },
-    });
+    const thought = thoughtEventFactory.build();
+    mockWs.simulateMessage(
+      bridgeMessageFactory.build({ channel: "brain:thought", data: thought }),
+    );
 
     expect(handler).not.toHaveBeenCalled();
   });
 
   it("should send peek requests", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "dashboard",
-      capabilities: ["text"],
-    });
-
-    client.connect();
-    mockWs.simulateOpen();
+    const client = createConnectedClient();
     client.requestSightPeek("camera");
 
     expect(mockWs.send).toHaveBeenCalledWith(
@@ -283,14 +219,7 @@ describe("SentientClient", () => {
   });
 
   it("should send sense config updates", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "dashboard",
-      capabilities: ["text"],
-    });
-
-    client.connect();
-    mockWs.simulateOpen();
+    const client = createConnectedClient();
     client.setSenseConfig("hearing", "tts_voice", "samantha");
 
     expect(mockWs.send).toHaveBeenCalledWith(
@@ -304,14 +233,7 @@ describe("SentientClient", () => {
   });
 
   it("should send kill command", () => {
-    const client = new SentientClient({
-      url: "ws://localhost:3000",
-      clientId: "dashboard",
-      capabilities: ["text"],
-    });
-
-    client.connect();
-    mockWs.simulateOpen();
+    const client = createConnectedClient();
     client.kill("Testing shutdown");
 
     expect(mockWs.send).toHaveBeenCalledWith(
