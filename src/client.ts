@@ -33,7 +33,14 @@ const NERVE_DETAILS_TIMEOUT_MS = 10_000;
 // --- Internal Types ---
 
 /** Union of all subscribable event keys (channels + lifecycle). */
-type EventKey = ChannelName | "connected" | "disconnected" | "reconnecting" | "error" | "auth_ok" | "token_refreshed";
+type EventKey =
+  | ChannelName
+  | "connected"
+  | "disconnected"
+  | "reconnecting"
+  | "error"
+  | "auth_ok"
+  | "token_refreshed";
 
 /**
  * In-memory token storage — used when no persistent storage is provided.
