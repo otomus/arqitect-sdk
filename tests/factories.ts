@@ -189,3 +189,19 @@ export const bridgeResponseFactory = Factory.define<BridgeResponse>(() => ({
   markdown: false,
   tone: "neutral",
 }));
+
+// --- Auth Helpers ---
+
+/**
+ * Build a fake JWT with the given payload.
+ * Uses a standard header and a dummy signature — suitable for testing
+ * client-side decode logic only (not signature verification).
+ *
+ * @param payload - Claims to encode in the JWT body
+ * @returns A three-segment JWT string
+ */
+export function buildTestJwt(payload: Record<string, unknown>): string {
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  return `${header}.${body}.test-signature`;
+}

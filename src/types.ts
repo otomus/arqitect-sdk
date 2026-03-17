@@ -319,6 +319,47 @@ export interface MemoryState {
   facts?: MemoryFact[];
 }
 
+// --- Auth ---
+
+/** Authenticated user profile returned by the server on successful auth. */
+export interface AuthUser {
+  id: string;
+  name: string;
+  role: string;
+}
+
+/** Decoded JWT payload from the auth token. */
+export interface TokenPayload {
+  /** User ID (subject). */
+  sub: string;
+  /** User role (e.g. "user", "admin", "owner"). */
+  role: string;
+  /** User's preferred display name. */
+  name: string;
+  /** Token issued-at (Unix seconds). */
+  iat: number;
+  /** Token expiry (Unix seconds). */
+  exp: number;
+  /** Additional claims the server may include. */
+  [key: string]: unknown;
+}
+
+/**
+ * Pluggable storage backend for persisting the auth token.
+ *
+ * Implementations must be synchronous (localStorage-style).
+ * The SDK ships with an in-memory default; consumers should provide
+ * a persistent implementation (e.g. localStorage, SecureStore).
+ */
+export interface TokenStorage {
+  /** Retrieve the stored token, or null if none exists. */
+  getToken(): string | null;
+  /** Persist a new token value. */
+  setToken(token: string): void;
+  /** Remove the stored token. */
+  removeToken(): void;
+}
+
 // --- Client Options ---
 
 /** Configuration options for creating a {@link SentientClient}. */
@@ -339,6 +380,10 @@ export interface SentientClientOptions {
   autoReconnect?: boolean;
   /** Delay in milliseconds between reconnection attempts. Defaults to 2000. */
   reconnectInterval?: number;
+  /** Pre-existing auth token to use on first connect (e.g. from a previous session). */
+  token?: string;
+  /** Custom storage backend for token persistence. Defaults to in-memory storage. */
+  tokenStorage?: TokenStorage;
 }
 
 // --- Event Map ---
@@ -381,4 +426,6 @@ export interface SentientEventMap {
   disconnected: undefined;
   reconnecting: number;
   error: Error;
+  auth_ok: { token: string; user: AuthUser };
+  token_refreshed: { token: string };
 }

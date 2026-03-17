@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { SentientClient } from "../src/client.js";
+import type { TokenStorage } from "../src/types.js";
 import {
   clientOptionsFactory,
   mediaItemFactory,
@@ -7,6 +8,7 @@ import {
   bridgeResponseFactory,
   thoughtEventFactory,
   systemStatsFactory,
+  buildTestJwt,
 } from "./factories.js";
 
 // Mock WebSocket since we're in Node.js test environment
@@ -239,5 +241,157 @@ describe("SentientClient", () => {
     expect(mockWs.send).toHaveBeenCalledWith(
       JSON.stringify({ type: "kill", reason: "Testing shutdown" }),
     );
+  });
+
+  // --- Auth / Token Persistence ---
+
+  describe("auth token flow", () => {
+    const mockUser = { id: "usr_abc", name: "Oron", role: "owner" };
+
+    it("should persist token from auth_ok message", () => {
+      const client = createConnectedClient();
+      const handler = vi.fn();
+      client.on("auth_ok", handler);
+
+      mockWs.simulateMessage({ type: "auth_ok", token: "jwt123", user: mockUser });
+
+      expect(handler).toHaveBeenCalledWith({ token: "jwt123", user: mockUser });
+      expect(client.token).toBe("jwt123");
+      expect(client.user).toEqual(mockUser);
+    });
+
+    it("should send stored token on reconnect", () => {
+      const client = createConnectedClient();
+
+      // Simulate receiving auth_ok to store the token
+      mockWs.simulateMessage({ type: "auth_ok", token: "jwt123", user: mockUser });
+      mockWs.send.mockClear();
+
+      // Simulate reconnect (close then re-open)
+      mockWs.simulateClose();
+      mockWs.simulateOpen();
+
+      expect(mockWs.send).toHaveBeenCalledWith(
+        JSON.stringify({ type: "auth", token: "jwt123" }),
+      );
+    });
+
+    it("should not send auth on connect when no token exists", () => {
+      createConnectedClient();
+
+      // Only check for auth messages — no auth should be sent
+      const authCalls = mockWs.send.mock.calls.filter((call: string[]) => {
+        const parsed = JSON.parse(call[0]);
+        return parsed.type === "auth";
+      });
+      expect(authCalls).toHaveLength(0);
+    });
+
+    it("should send pre-existing token on first connect", () => {
+      const client = new SentientClient(
+        clientOptionsFactory.build({ token: "existing-jwt" }),
+      );
+      client.connect();
+      mockWs.simulateOpen();
+
+      expect(mockWs.send).toHaveBeenCalledWith(
+        JSON.stringify({ type: "auth", token: "existing-jwt" }),
+      );
+    });
+
+    it("should update token from piggybacked refresh in brain:response", () => {
+      const client = createConnectedClient();
+      const handler = vi.fn();
+      client.on("token_refreshed", handler);
+
+      mockWs.simulateMessage(
+        bridgeMessageFactory.build({
+          channel: "brain:response",
+          data: { message: "Hello!", markdown: false, tone: "neutral", token: "refreshed-jwt" },
+        }),
+      );
+
+      expect(handler).toHaveBeenCalledWith({ token: "refreshed-jwt" });
+      expect(client.token).toBe("refreshed-jwt");
+    });
+
+    it("should use custom TokenStorage when provided", () => {
+      const storage: TokenStorage = {
+        getToken: vi.fn(() => "stored-jwt"),
+        setToken: vi.fn(),
+        removeToken: vi.fn(),
+      };
+
+      const client = new SentientClient(
+        clientOptionsFactory.build({ tokenStorage: storage }),
+      );
+      client.connect();
+      mockWs.simulateOpen();
+
+      expect(storage.getToken).toHaveBeenCalled();
+      expect(mockWs.send).toHaveBeenCalledWith(
+        JSON.stringify({ type: "auth", token: "stored-jwt" }),
+      );
+    });
+
+    it("should clear auth state on clearAuth()", () => {
+      const client = createConnectedClient();
+      mockWs.simulateMessage({ type: "auth_ok", token: "jwt123", user: mockUser });
+
+      expect(client.token).toBe("jwt123");
+      expect(client.user).toEqual(mockUser);
+
+      client.clearAuth();
+
+      expect(client.token).toBeNull();
+      expect(client.user).toBeNull();
+    });
+
+    it("should emit auth_ok through onAny handler", () => {
+      const client = createConnectedClient();
+      const handler = vi.fn();
+      client.onAny(handler);
+
+      mockWs.simulateMessage({ type: "auth_ok", token: "jwt123", user: mockUser });
+
+      expect(handler).toHaveBeenCalledWith("auth_ok", { token: "jwt123", user: mockUser });
+    });
+
+    it("should decode the stored token payload", () => {
+      const claims = {
+        sub: "usr_abc",
+        role: "owner",
+        name: "Oron",
+        iat: 1700000000,
+        exp: 1700086400,
+      };
+      const jwt = buildTestJwt(claims);
+
+      const client = createConnectedClient();
+      mockWs.simulateMessage({ type: "auth_ok", token: jwt, user: mockUser });
+
+      expect(client.decodedToken).toEqual(claims);
+      expect(client.decodedToken?.sub).toBe("usr_abc");
+      expect(client.decodedToken?.role).toBe("owner");
+    });
+
+    it("should report token expiry status", () => {
+      const ONE_HOUR_SECONDS = 3600;
+      const TWO_HOURS_SECONDS = 7200;
+      const futureExp = Math.floor(Date.now() / 1000) + ONE_HOUR_SECONDS;
+      const jwt = buildTestJwt({ sub: "usr_abc", exp: futureExp });
+
+      const client = createConnectedClient();
+      mockWs.simulateMessage({ type: "auth_ok", token: jwt, user: mockUser });
+
+      expect(client.isTokenExpired()).toBe(false);
+      expect(client.isTokenExpired(TWO_HOURS_SECONDS)).toBe(true);
+    });
+
+    it("should return null decodedToken when no token stored", () => {
+      const client = createConnectedClient();
+      expect(client.decodedToken).toBeNull();
+      expect(client.isTokenExpired()).toBe(true);
+    });
   });
 });

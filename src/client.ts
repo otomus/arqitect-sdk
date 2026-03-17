@@ -17,9 +17,13 @@ import type {
   EnvelopeMedia,
   EnvelopeRich,
   Tone,
+  TokenStorage,
+  TokenPayload,
+  AuthUser,
 } from "./types.js";
 import { Channel } from "./types.js";
 import { sanitizeEnvelope } from "./sanitize.js";
+import { decodeToken, isTokenExpired } from "./token.js";
 
 // --- Constants ---
 
@@ -29,7 +33,30 @@ const NERVE_DETAILS_TIMEOUT_MS = 10_000;
 // --- Internal Types ---
 
 /** Union of all subscribable event keys (channels + lifecycle). */
-type EventKey = ChannelName | "connected" | "disconnected" | "reconnecting" | "error";
+type EventKey = ChannelName | "connected" | "disconnected" | "reconnecting" | "error" | "auth_ok" | "token_refreshed";
+
+/**
+ * In-memory token storage — used when no persistent storage is provided.
+ * Tokens are lost when the process exits.
+ */
+class InMemoryTokenStorage implements TokenStorage {
+  private token: string | null = null;
+
+  /** @returns The stored token, or null if none has been set. */
+  getToken(): string | null {
+    return this.token;
+  }
+
+  /** Persist a token in memory for the lifetime of this instance. */
+  setToken(token: string): void {
+    this.token = token;
+  }
+
+  /** Clear the stored token. */
+  removeToken(): void {
+    this.token = null;
+  }
+}
 
 type EventHandler<K extends EventKey> = K extends keyof SentientEventMap
   ? (data: SentientEventMap[K]) => void
@@ -58,6 +85,8 @@ export class SentientClient {
     string,
     { resolve: (data: unknown) => void; timeout: ReturnType<typeof setTimeout> }
   >();
+  private readonly tokenStorage: TokenStorage;
+  private authenticatedUser: AuthUser | null = null;
 
   /** Identifier for this client instance (e.g. "dashboard"). */
   readonly clientId: string;
@@ -67,6 +96,11 @@ export class SentientClient {
   constructor(private readonly options: SentientClientOptions) {
     this.clientId = options.clientId;
     this.sessionId = options.sessionId ?? generateId();
+    this.tokenStorage = options.tokenStorage ?? new InMemoryTokenStorage();
+
+    if (options.token) {
+      this.tokenStorage.setToken(options.token);
+    }
 
     this.transport = new WebSocketTransport({
       url: options.url,
@@ -89,9 +123,64 @@ export class SentientClient {
     this.transport.disconnect();
   }
 
-  /** Whether the client currently has an active connection. */
+  /**
+   * Whether the client currently has an active connection.
+   *
+   * @returns true when the underlying WebSocket is in the OPEN state
+   */
   get isConnected(): boolean {
     return this.transport.isConnected;
+  }
+
+  /**
+   * The currently stored raw JWT token.
+   *
+   * @returns JWT string, or null if not authenticated
+   */
+  get token(): string | null {
+    return this.tokenStorage.getToken();
+  }
+
+  /**
+   * Decoded JWT payload from the stored token, giving access to claims
+   * like `sub`, `role`, `name`, and `exp` without manual parsing.
+   *
+   * @returns Decoded claims, or null if no token is stored or the token is malformed
+   */
+  get decodedToken(): TokenPayload | null {
+    const raw = this.tokenStorage.getToken();
+    if (!raw) return null;
+    return decodeToken(raw);
+  }
+
+  /**
+   * Check whether the stored token has expired or is about to expire.
+   *
+   * @param graceSeconds - Seconds before actual expiry to consider it expired (default 0)
+   * @returns true if expired, about to expire, or no token is stored
+   */
+  isTokenExpired(graceSeconds = 0): boolean {
+    const raw = this.tokenStorage.getToken();
+    if (!raw) return true;
+    return isTokenExpired(raw, graceSeconds);
+  }
+
+  /**
+   * The authenticated user profile from the last auth_ok message.
+   *
+   * @returns User profile, or null if not yet authenticated
+   */
+  get user(): AuthUser | null {
+    return this.authenticatedUser;
+  }
+
+  /**
+   * Clear the stored token and user profile (log out).
+   * Does not disconnect the WebSocket — the server may trigger re-onboarding.
+   */
+  clearAuth(): void {
+    this.tokenStorage.removeToken();
+    this.authenticatedUser = null;
   }
 
   // --- Send Messages ---
@@ -249,6 +338,7 @@ export class SentientClient {
   private setupTransport(): void {
     this.transport.onOpen(() => {
       this.reconnectAttempt = 0;
+      this.sendAuthIfAvailable();
       this.emit("connected", undefined);
     });
 
@@ -262,16 +352,68 @@ export class SentientClient {
       this.emit("error", err);
     });
 
-    this.transport.onMessage((raw) => {
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        if (!isBridgeMessage(parsed)) return;
-        this.handleBridgeMessage(parsed.channel, parsed.data);
-      } catch (err) {
-        // Bridge sends best-effort JSON; surface parse failures for debugging
-        console.debug("[SentientSDK] Malformed message received", err);
-      }
-    });
+    this.transport.onMessage((raw) => this.dispatchIncomingMessage(raw));
+  }
+
+  /**
+   * Parse and route an incoming WebSocket message to the appropriate handler.
+   * Auth messages are handled first; bridge-format messages are dispatched to channels.
+   */
+  private dispatchIncomingMessage(raw: string): void {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (this.handleAuthMessage(parsed)) return;
+      if (!isBridgeMessage(parsed)) return;
+      this.checkTokenRefresh(parsed.data);
+      this.handleBridgeMessage(parsed.channel, parsed.data);
+    } catch (err) {
+      // Bridge sends best-effort JSON; surface parse failures for debugging
+      console.debug("[SentientSDK] Malformed message received", err);
+    }
+  }
+
+  /**
+   * Send the stored auth token to the server immediately after connecting.
+   * Allows the server to restore the session without re-onboarding.
+   */
+  private sendAuthIfAvailable(): void {
+    const storedToken = this.tokenStorage.getToken();
+    if (!storedToken) return;
+    this.sendRaw({ type: "auth", token: storedToken });
+  }
+
+  /**
+   * Handle top-level auth_ok messages from the server (not wrapped in bridge format).
+   * Persists the token, stores the user profile, and emits an auth_ok event.
+   *
+   * @returns true if the message was an auth_ok message and was consumed
+   */
+  private handleAuthMessage(parsed: unknown): boolean {
+    if (!isAuthOkMessage(parsed)) return false;
+
+    this.tokenStorage.setToken(parsed.token);
+    this.authenticatedUser = parsed.user;
+    const eventData = { token: parsed.token, user: parsed.user };
+    this.emit("auth_ok", eventData);
+    this.emitAny("auth_ok", eventData);
+    return true;
+  }
+
+  /**
+   * Check if a bridge message's data payload contains a piggybacked token refresh.
+   * The server sends a fresh token inside the data payload when the current
+   * token is within 1 hour of expiry.
+   */
+  private checkTokenRefresh(data: unknown): void {
+    if (!data || typeof data !== "object") return;
+
+    const refreshedToken = (data as Record<string, unknown>)["token"];
+    if (typeof refreshedToken !== "string") return;
+
+    this.tokenStorage.setToken(refreshedToken);
+    const eventData = { token: refreshedToken };
+    this.emit("token_refreshed", eventData);
+    this.emitAny("token_refreshed", eventData);
   }
 
   /**
@@ -347,6 +489,24 @@ function isBridgeMessage(value: unknown): value is BridgeMessage {
     value !== null &&
     "channel" in value &&
     typeof (value as Record<string, unknown>)["channel"] === "string"
+  );
+}
+
+interface AuthOkMessage {
+  type: "auth_ok";
+  token: string;
+  user: AuthUser;
+}
+
+/** Validate that a parsed value is an auth_ok message from the server. */
+function isAuthOkMessage(value: unknown): value is AuthOkMessage {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    record["type"] === "auth_ok" &&
+    typeof record["token"] === "string" &&
+    typeof record["user"] === "object" &&
+    record["user"] !== null
   );
 }
 

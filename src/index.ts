@@ -44,12 +44,20 @@ export type {
   ChannelName,
   SentientEventMap,
 
+  // Auth
+  AuthUser,
+  TokenPayload,
+  TokenStorage,
+
   // Client
   SentientClientOptions,
 } from "./types.js";
 
 // Sanitization
 export { sanitizeText, sanitizeId, sanitizeEnvelope } from "./sanitize.js";
+
+// Token utilities
+export { decodeToken, isTokenExpired } from "./token.js";
 
 // Transport (for advanced use — custom transports)
 export type { Transport } from "./transport/base.js";
