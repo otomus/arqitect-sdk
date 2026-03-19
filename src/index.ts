@@ -1,13 +1,13 @@
-/** @otomus/sentient-sdk — Client SDK for communicating with a Sentient brain. */
+/** @otomus/arqitect-sdk — Client SDK for communicating with a Arqitect brain. */
 
-export { SentientClient } from "./client.js";
+export { ArqitectClient } from "./client.js";
 export type { SendInput } from "./client.js";
 export { MediaHelper } from "./media.js";
 export { Channel } from "./types.js";
 export type {
   // Message types
-  SentientMessage,
-  SentientEnvelope,
+  ArqitectMessage,
+  ArqitectEnvelope,
   MessageContent,
   MessageContext,
   MediaItem,
@@ -42,7 +42,7 @@ export type {
 
   // Stream & channels
   ChannelName,
-  SentientEventMap,
+  ArqitectEventMap,
 
   // Auth
   AuthUser,
@@ -50,7 +50,7 @@ export type {
   TokenStorage,
 
   // Client
-  SentientClientOptions,
+  ArqitectClientOptions,
 } from "./types.js";
 
 // Sanitization

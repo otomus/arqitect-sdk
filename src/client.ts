@@ -1,18 +1,18 @@
 /**
- * SentientClient — main entry point for the SDK.
+ * ArqitectClient — main entry point for the SDK.
  *
  * Phase 1: translates between typed SDK interface and current bridge.js protocol.
- * Phase 2: will switch to formal SentientMessage/SentientEnvelope over the Brain Gateway.
+ * Phase 2: will switch to formal ArqitectMessage/ArqitectEnvelope over the Brain Gateway.
  */
 
 import type { Transport } from "./transport/base.js";
 import { WebSocketTransport } from "./transport/websocket.js";
 import type {
-  SentientClientOptions,
-  SentientEventMap,
+  ArqitectClientOptions,
+  ArqitectEventMap,
   ChannelName,
   MessageContent,
-  SentientEnvelope,
+  ArqitectEnvelope,
   NerveDetails,
   EnvelopeMedia,
   EnvelopeRich,
@@ -65,8 +65,8 @@ class InMemoryTokenStorage implements TokenStorage {
   }
 }
 
-type EventHandler<K extends EventKey> = K extends keyof SentientEventMap
-  ? (data: SentientEventMap[K]) => void
+type EventHandler<K extends EventKey> = K extends keyof ArqitectEventMap
+  ? (data: ArqitectEventMap[K]) => void
   : never;
 
 type AnyHandler = (channel: string, data: unknown) => void;
@@ -77,13 +77,13 @@ type AnyHandler = (channel: string, data: unknown) => void;
 export type SendInput = string | MessageContent;
 
 /**
- * Client for communicating with a Sentient brain over WebSocket.
+ * Client for communicating with a Arqitect brain over WebSocket.
  *
  * Provides a typed event system for subscribing to brain channels,
  * methods for sending messages and admin commands, and automatic
  * reconnection handling.
  */
-export class SentientClient {
+export class ArqitectClient {
   private transport: Transport;
   private listeners = new Map<string, Set<(data: unknown) => void>>();
   private anyListeners = new Set<AnyHandler>();
@@ -100,7 +100,7 @@ export class SentientClient {
   /** Session identifier — auto-generated if not provided in options. */
   readonly sessionId: string;
 
-  constructor(private readonly options: SentientClientOptions) {
+  constructor(private readonly options: ArqitectClientOptions) {
     this.clientId = options.clientId;
     this.sessionId = options.sessionId ?? generateId();
     this.tokenStorage = options.tokenStorage ?? new InMemoryTokenStorage();
@@ -375,7 +375,7 @@ export class SentientClient {
       this.handleBridgeMessage(parsed.channel, parsed.data);
     } catch (err) {
       // Bridge sends best-effort JSON; surface parse failures for debugging
-      console.debug("[SentientSDK] Malformed message received", err);
+      console.debug("[ArqitectSDK] Malformed message received", err);
     }
   }
 
@@ -440,7 +440,7 @@ export class SentientClient {
       }
     }
 
-    // Normalize brain:response into SentientEnvelope
+    // Normalize brain:response into ArqitectEnvelope
     if (channel === Channel.BRAIN_RESPONSE && data && typeof data === "object") {
       const raw = data as Record<string, unknown>;
       const envelope = bridgeResponseToEnvelope(raw);
@@ -461,7 +461,7 @@ export class SentientClient {
         handler(data);
       } catch (err) {
         // Listener errors must not break the event loop for other listeners
-        console.debug("[SentientSDK] Listener error on channel", channel, err);
+        console.debug("[ArqitectSDK] Listener error on channel", channel, err);
       }
     }
   }
@@ -472,7 +472,7 @@ export class SentientClient {
         handler(channel, data);
       } catch (err) {
         // Listener errors must not break the event loop for other listeners
-        console.debug("[SentientSDK] onAny listener error", err);
+        console.debug("[ArqitectSDK] onAny listener error", err);
       }
     }
   }
@@ -522,13 +522,13 @@ function isAuthOkMessage(value: unknown): value is AuthOkMessage {
 // They'll be removed when the Brain Gateway implements the formal SMP protocol.
 
 /**
- * Convert a raw bridge.js response object to a typed {@link SentientEnvelope}.
+ * Convert a raw bridge.js response object to a typed {@link ArqitectEnvelope}.
  *
  * @param raw - Untyped bridge response payload
  * @returns Structured envelope with content, media, and rich fields
  */
-function bridgeResponseToEnvelope(raw: Record<string, unknown>): SentientEnvelope {
-  const envelope: SentientEnvelope = {
+function bridgeResponseToEnvelope(raw: Record<string, unknown>): ArqitectEnvelope {
+  const envelope: ArqitectEnvelope = {
     content: parseContent(raw),
     media: parseMedia(raw["media"] as Record<string, unknown> | undefined),
     rich: parseRich(raw),
@@ -540,7 +540,7 @@ function bridgeResponseToEnvelope(raw: Record<string, unknown>): SentientEnvelop
   return sanitizeEnvelope(envelope);
 }
 
-function parseContent(raw: Record<string, unknown>): SentientEnvelope["content"] {
+function parseContent(raw: Record<string, unknown>): ArqitectEnvelope["content"] {
   return {
     text: (raw["message"] as string) || "",
     markdown: (raw["markdown"] as boolean) ?? false,

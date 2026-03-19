@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { sanitizeText, sanitizeId, sanitizeEnvelope } from "../src/sanitize.js";
 import { envelopeFactory, envelopeContentFactory } from "./factories.js";
-import type { SentientEnvelope } from "../src/types.js";
+import type { ArqitectEnvelope } from "../src/types.js";
 
 describe("sanitizeText", () => {
   // --- Passthrough (safe content) ---
@@ -346,7 +346,7 @@ describe("sanitizeEnvelope", () => {
   });
 
   it("should not mutate the input envelope", () => {
-    const original: SentientEnvelope = {
+    const original: ArqitectEnvelope = {
       content: { text: '<script>alert(1)</script>Hello', markdown: false, tone: "neutral" },
     };
     const originalText = original.content.text;

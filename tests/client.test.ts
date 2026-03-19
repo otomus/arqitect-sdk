@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { SentientClient } from "../src/client.js";
+import { ArqitectClient } from "../src/client.js";
 import type { TokenStorage } from "../src/types.js";
 import {
   clientOptionsFactory,
@@ -56,18 +56,18 @@ beforeEach(() => {
 });
 
 function createConnectedClient(
-  overrides: Partial<Parameters<typeof SentientClient>[0]> = {},
-): SentientClient {
-  const client = new SentientClient(clientOptionsFactory.build(overrides));
+  overrides: Partial<Parameters<typeof ArqitectClient>[0]> = {},
+): ArqitectClient {
+  const client = new ArqitectClient(clientOptionsFactory.build(overrides));
   client.connect();
   mockWs.simulateOpen();
   return client;
 }
 
-describe("SentientClient", () => {
+describe("ArqitectClient", () => {
   it("should create a client with required options", () => {
     const opts = clientOptionsFactory.build({ clientId: "test" });
-    const client = new SentientClient(opts);
+    const client = new ArqitectClient(opts);
 
     expect(client.clientId).toBe("test");
     expect(client.sessionId).toBeTruthy();
@@ -75,13 +75,13 @@ describe("SentientClient", () => {
 
   it("should use provided sessionId", () => {
     const opts = clientOptionsFactory.build({ sessionId: "my-session" });
-    const client = new SentientClient(opts);
+    const client = new ArqitectClient(opts);
 
     expect(client.sessionId).toBe("my-session");
   });
 
   it("should emit connected event on WebSocket open", () => {
-    const client = new SentientClient(clientOptionsFactory.build());
+    const client = new ArqitectClient(clientOptionsFactory.build());
     const handler = vi.fn();
     client.on("connected", handler);
     client.connect();
@@ -288,7 +288,7 @@ describe("SentientClient", () => {
     });
 
     it("should send pre-existing token on first connect", () => {
-      const client = new SentientClient(
+      const client = new ArqitectClient(
         clientOptionsFactory.build({ token: "existing-jwt" }),
       );
       client.connect();
@@ -322,7 +322,7 @@ describe("SentientClient", () => {
         removeToken: vi.fn(),
       };
 
-      const client = new SentientClient(
+      const client = new ArqitectClient(
         clientOptionsFactory.build({ tokenStorage: storage }),
       );
       client.connect();

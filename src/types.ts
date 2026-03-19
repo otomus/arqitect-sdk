@@ -1,9 +1,9 @@
-/** Sentient SDK type definitions — mirrors the Sentient Message Protocol (SMP). */
+/** Arqitect SDK type definitions — mirrors the Arqitect Message Protocol (SMP). */
 
 // --- Channels ---
 
 /**
- * Channel constants for the Sentient Message Protocol.
+ * Channel constants for the Arqitect Message Protocol.
  *
  * Each channel represents a distinct event stream between brain, nerves,
  * senses, and system components.
@@ -110,7 +110,7 @@ export interface MessageContext {
 }
 
 /** Complete message from client to brain, including content and context. */
-export interface SentientMessage {
+export interface ArqitectMessage {
   /** Unique message identifier. */
   id: string;
   /** ISO 8601 timestamp. */
@@ -185,7 +185,7 @@ export interface EnvelopeRich {
 }
 
 /** Complete response envelope from brain to client. */
-export interface SentientEnvelope {
+export interface ArqitectEnvelope {
   id?: string;
   /** ID of the message this envelope is replying to. */
   replyTo?: string;
@@ -362,8 +362,8 @@ export interface TokenStorage {
 
 // --- Client Options ---
 
-/** Configuration options for creating a {@link SentientClient}. */
-export interface SentientClientOptions {
+/** Configuration options for creating a {@link ArqitectClient}. */
+export interface ArqitectClientOptions {
   /** WebSocket URL of the brain backend. */
   url: string;
   /** Unique identifier for this client instance (e.g. "dashboard", "mobile-app"). */
@@ -389,10 +389,10 @@ export interface SentientClientOptions {
 // --- Event Map ---
 
 /** Maps each channel name to the event payload type emitted on that channel. */
-export interface SentientEventMap {
+export interface ArqitectEventMap {
   [Channel.BRAIN_THOUGHT]: ThoughtEvent;
   [Channel.BRAIN_ACTION]: ActionEvent;
-  [Channel.BRAIN_RESPONSE]: SentientEnvelope;
+  [Channel.BRAIN_RESPONSE]: ArqitectEnvelope;
   [Channel.BRAIN_AUDIO]: AudioEvent;
   [Channel.BRAIN_TASK]: { task: string; source?: string };
   [Channel.NERVE_RESULT]: NerveResultEvent;

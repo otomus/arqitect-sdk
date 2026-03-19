@@ -8,11 +8,11 @@
 
 import { Factory } from "fishery";
 import type {
-  SentientClientOptions,
+  ArqitectClientOptions,
   MediaItem,
   Location,
   MessageContent,
-  SentientEnvelope,
+  ArqitectEnvelope,
   EnvelopeContent,
   EnvelopeMedia,
   EnvelopeRich,
@@ -32,7 +32,7 @@ import type {
 
 // --- Input Factories ---
 
-export const clientOptionsFactory = Factory.define<SentientClientOptions>(({ sequence }) => ({
+export const clientOptionsFactory = Factory.define<ArqitectClientOptions>(({ sequence }) => ({
   url: "ws://localhost:3000",
   clientId: `client-${sequence}`,
   capabilities: ["text"],
@@ -85,7 +85,7 @@ export const envelopeRichFactory = Factory.define<EnvelopeRich>(() => ({
   location: locationFactory.build(),
 }));
 
-export const envelopeFactory = Factory.define<SentientEnvelope>(() => ({
+export const envelopeFactory = Factory.define<ArqitectEnvelope>(() => ({
   content: envelopeContentFactory.build(),
 }));
 

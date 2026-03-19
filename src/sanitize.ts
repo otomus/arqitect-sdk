@@ -11,7 +11,7 @@
  * This is an intentional security-over-fidelity trade-off.
  */
 
-import type { SentientEnvelope, EnvelopeRich } from "./types.js";
+import type { ArqitectEnvelope, EnvelopeRich } from "./types.js";
 
 // --- Constants ---
 
@@ -99,7 +99,7 @@ export function sanitizeId(input: string): string {
 }
 
 /**
- * Sanitize all user-visible string fields in a {@link SentientEnvelope}.
+ * Sanitize all user-visible string fields in a {@link ArqitectEnvelope}.
  *
  * Returns a new envelope (does not mutate the input). Applies {@link sanitizeText}
  * to text content, card fields, poll fields, action labels, and location names.
@@ -108,7 +108,7 @@ export function sanitizeId(input: string): string {
  * @param envelope - Untrusted envelope from the brain backend
  * @returns New envelope with all renderable text fields sanitized
  */
-export function sanitizeEnvelope(envelope: SentientEnvelope): SentientEnvelope {
+export function sanitizeEnvelope(envelope: ArqitectEnvelope): ArqitectEnvelope {
   return {
     ...envelope,
     content: {
